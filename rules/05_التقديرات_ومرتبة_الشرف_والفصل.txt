@@ -1,0 +1,257 @@
+import streamlit as st
+import re
+import os
+import requests
+
+# ==========================================
+# إعدادات الواجهة والمظهر بالألوان الفخمة الجديدة
+# ==========================================
+st.set_page_config(
+    page_title="دليلك - المستشار الأكاديمي الذكي",
+    page_icon="🤖",
+    layout="centered",
+    initial_sidebar_state="collapsed"
+)
+
+# هندسة التصميم والألوان لتطابق الدرجات الداكنة والتركوازية التي اخترتِها بدقة
+st.markdown("""
+    <style>
+        /* إخفاء القائمة الجانبية بالكامل */
+        [data-testid="stSidebar"] {
+            display: none !important;
+        }
+        /* تعديل الخلفية العامة الداكنة الفخمة ونوع الخط */
+        html, body, [data-testid="stAppViewContainer"] {
+            background-color: #242526 !important;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        /* شريط التنقل العلوي الاحترافي باللون الأزرق المختار */
+        .nav-bar {
+            background-color: #174b5c;
+            padding: 14px;
+            text-align: center;
+            border-radius: 8px;
+            margin-bottom: 30px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        .nav-link {
+            color: #E4E6EB !important;
+            margin: 0 18px;
+            text-decoration: none;
+            font-size: 15px;
+            font-weight: 500;
+        }
+        /* تحسين صندوق إدخال النصوص (الخلفية والكتابة متناسقة مع الثيم الداكن) */
+        .stTextInput input {
+            border: 2px solid #3a869b !important;
+            border-radius: 8px !important;
+            padding: 14px !important;
+            font-size: 16px;
+            color: #FFFFFF !important;
+            background-color: #3a3b3c !important;
+        }
+        /* تخصيص نصوص العناوين باللون الأزرق التركوازي الأنيق */
+        .section-title {
+            color: #3a869b;
+            font-weight: bold;
+            margin-top: 30px;
+            margin-bottom: 15px;
+            text-align: right;
+            border-right: 4px solid #3a869b;
+            padding-right: 10px;
+        }
+        /* تحسين نصوص الـ info والبطاقات المقترحة للثيم الداكن */
+        .stAlert {
+            background-color: #3a3b3c !important;
+            color: #E4E6EB !important;
+            border: 1px solid #174b5c !important;
+        }
+    </style>
+""", unsafe_allow_html=True)
+
+# ==========================================
+# إعدادات الـ API الخاصة بـ OpenAI (ChatGPT)
+# ==========================================
+# 🔴 ضعي مفتاح API الخاص بكِ هنا:
+OPENAI_API_KEY = "ضعي_مفتاح_OpenAI_الخاص_بك_هنا"
+
+OPENAI_MODEL = "gpt-4o-mini"
+IMAMU_RULES_URL = "https://units.imamu.edu.sa/deanships/ADMISSION/Pages/plans.aspx"
+
+# ==========================================
+# محرك الـ RAG المطور لقراءة ملفات الـ TXT الجديدة
+# ==========================================
+def load_and_split_txt_to_chunks(folder_path, chunk_size=500):
+    chunks = []
+    if os.path.exists(folder_path):
+        for file_name in os.listdir(folder_path):
+            # تم التحديث ليقرأ ملفات الـ TXT الخمسة الجديدة
+            if file_name.endswith(".txt"):
+                file_path = os.path.join(folder_path, file_name)
+                try:
+                    # فتح الملف مع ترميز utf-8 لحل مشكلة اللغة العربية نهائياً
+                    with open(file_path, "r", encoding="utf-8") as f:
+                        text = f.read()
+
+                    if text.strip():
+                        cleaned_text = re.sub(r'\s+', ' ', text).strip()
+                        words = cleaned_text.split()
+
+                        # تقطيع النصوص مع تداخل (Overlap) لضمان عدم ضياع شروط اللائحة
+                        for i in range(0, len(words), chunk_size - 60):
+                            chunk_content = " ".join(words[i:i + chunk_size])
+                            chunks.append({
+                                "file_name": file_name,
+                                "content": chunk_content
+                            })
+                except Exception as e:
+                    pass
+    return chunks
+
+def find_relevant_chunks(question, chunks, num_results=8):
+    relevant = []
+    if not question:
+        return []
+
+    keywords = [word.strip() for word in re.split(r'\s+|_|\?|¿', question) if len(word) > 2]
+    if not keywords:
+        return []
+
+    for chunk in chunks:
+        score = 0
+        for kw in keywords:
+            if re.search(re.escape(kw[:5]), chunk["content"], re.IGNORECASE):
+                score += 2
+            if kw in chunk["content"]:
+                score += 3
+        if score > 0:
+            relevant.append((score, chunk))
+
+    relevant.sort(key=lambda x: x[0], reverse=True)
+    return [item[1] for item in relevant[:num_results]]
+
+# تحميل اللوائح النصية الجديدة في الخلفية بشكل صامت تماماً
+folder_path = "rules"
+all_chunks = load_and_split_txt_to_chunks(folder_path)
+
+# ==========================================
+# الهيدر البصري لجامعة الإمام
+# ==========================================
+st.markdown("""
+    <div style="text-align: center; margin-bottom: 20px; margin-top: 10px;">
+        <img src="https://upload.wikimedia.org/wikipedia/ar/e/ef/Imam_University_Logo.png" width="130" style="margin-bottom: 12px;">
+        <h1 style="color: #3a869b; margin: 0; font-size: 36px; font-weight: bold; letter-spacing: -0.5px;">دليلك</h1>
+        <p style="color: #E4E6EB; margin: 5px 0 0 0; font-size: 17px; font-weight: 500;">المستشار الأكاديمي الذكي لجامعة الإمام محمد بن سعود الإسلامية</p>
+    </div>
+
+    <div class="nav-bar">
+        <a class="nav-link" href="#">تواصل معنا</a>
+        <a class="nav-link" href="#">الأنظمة الإلكترونية</a>
+        <a class="nav-link" href="#">المتطلبات الجامعية</a>
+        <a class="nav-link" href="#">القبول الإلكتروني</a>
+        <a class="nav-link" href="#" style="border-bottom: 2px solid #3a869b; padding-bottom: 4px;">الصفحة الرئيسية</a>
+    </div>
+""", unsafe_allow_html=True)
+
+# ==========================================
+# قسم الأسئلة المقترحة
+# ==========================================
+st.markdown("<h3 class='section-title'>💡 أسئلة مقترحة يمكنك تجربتها:</h3>", unsafe_allow_html=True)
+col1, col2, col3 = st.columns(3)
+with col1:
+    st.info("**📋 مرتبة الشرف والإنذارات**\n\nكيف أحصل على مرتبة الشرف الأولى مبرمجة؟")
+with col2:
+    st.info("**🎓 الحذف والإضافة**\n\nما هي شروط التعديل على الجدول الدراسي؟")
+with col3:
+    st.info("**💰 التأجيل والاعتذار**\n\nما الفرق بين تأجيل الفصل والاعتذار عنه؟")
+
+st.markdown("<br>", unsafe_allow_html=True)
+
+# ==========================================
+# صندوق حوار الأسئلة والدردشة الدقيقة
+# ==========================================
+question = st.text_input("✍️ اطرح سؤالك الأكاديمي هنا بكل وضوح:", placeholder="مثال: ما هي شروط تأجيل الفصل الدراسي؟")
+
+if question:
+    if not question.strip():
+        st.warning("❗ يرجى كتابة سؤال أولاً.")
+    elif not all_chunks:
+        st.error("⚠️ خطأ في النظام الخلفي: تأكدي من وجود ملفات الـ TXT الخمسة داخل مجلد rules بجانب الكود.")
+    else:
+        with st.spinner("⏳ جاري قراءة الأنظمة وصياغة الإجابة الذكية لك..."):
+
+            # تطبيق تقنية الـ RAG المطورة لاستخراج الأجزاء ذات الصلة من الملفات النصية
+            relevant_chunks = find_relevant_chunks(question, all_chunks)
+
+            if relevant_chunks:
+                context_text = "\n\n".join([c["content"] for c in relevant_chunks])
+                detected_sources = list(set([c["file_name"] for c in relevant_chunks]))
+
+                # برومبت المستشار الأكاديمي الحاسم لإجبار الذكاء الاصطناعي على الصياغة الاحترافية المرتبة
+                prompt = f"""
+أنت مستشار أكاديمي خبير وموثوق جداً في لوائح جامعة الإمام محمد بن سعود الإسلامية. اسمك هو "دليلك".
+مهمتك هي الإجابة على أسئلة الطلاب بناءً على النصوص المرفقة بدقة شديدة وثقة تامة وبأسلوب حواري راقٍ.
+
+التعليمات الحوارية الصارمة:
+1. أجب مباشرة على سؤال الطالب بأسلوب حواري، لطيف، وبنقاط واضحة وعناوين منسقة ومريحة للعين دون تكرار الكلام.
+2. استخدم ذكاءك في ربط مرادفات الكلمات والأسئلة العامية الموجودة في أسفل الملفات (METADATA).
+3. لا تقم بسرد نصوص المواد الطويلة بل لخص الخلاصة المفيدة التي تهم الطالب مباشرة كأنك تتحدث معه وجهاً لوجه وبثق القوانين كأرقام ونقاط واضحة.
+4. إذا كانت الإجابة المحددة عن هذا السؤال غير موجودة تماماً ولا يمكن استنتاجها من النص المرفق، قل نصاً وبكل لباقة: "عذراً، هذه المعلومة غير مدرجة في اللوائح المتوفرة لدي حالياً في النظام". لا تقم بابتكار أي إجابة من خارج النص.
+
+السؤال المطلوب الإجابة عنه:
+{question}
+
+النص الكامل والموثق المستخرج من لوائح جامعة الإمام:
+{context_text}
+"""
+
+                url = "https://api.openai.com/v1/chat/completions"
+                payload = {
+                    "model": OPENAI_MODEL,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "temperature": 0.20 # تم تقليله لزيادة الصرامة والدقة الحسابية
+                }
+                headers = {
+                    "Authorization": f"Bearer {OPENAI_API_KEY}",
+                    "Content-Type": "application/json"
+                }
+
+                try:
+                    response = requests.post(url, json=payload, headers=headers)
+
+                    if response.status_code == 200:
+                        response_json = response.json()
+                        answer_text = response_json['choices'][0]['message']['content']
+
+                        st.markdown("<h3 class='section-title'>✨ الإجابة المستخرجة عبر نموذج دليلك:</h3>", unsafe_allow_html=True)
+
+                        # تجهيز أسماء الملفات النصية المستند عليها بشكل أنيق ومفهوم
+                        sources_list = "".join([f"• {src.replace('.txt', '').replace('_', ' ')}<br>" for src in detected_sources])
+
+                        # قالب العرض الاحترافي المنسق بالثيم الجديد الداكن والتركوازي المتناسق
+                        st.markdown(f"""
+                            <div style="background-color: #3a3b3c; padding: 25px; border-radius: 12px; border: 1px solid #174b5c; border-top: 5px solid #3a869b; box-shadow: 0 4px 12px rgba(0,0,0,0.2); text-align: right; direction: rtl;">
+                                <div style="line-height: 1.8; font-size: 16px; color: #E4E6EB; font-weight: 500;">
+                                    {answer_text.strip()}
+                                </div>
+                                <hr style="border: 0; height: 1px; background-color: #174b5c; margin: 20px 0;">
+                                <div style="font-size: 13px; color: #B0B3B8;">
+                                    <span style="font-weight: bold; color: #3a869b;">📚 تم التحقق والاستناد إلى الملفات الرسمية التالية:</span><br>
+                                    <div style="margin-top: 5px; color: #E4E6EB;">{sources_list}</div>
+                                    <a href="{IMAMU_RULES_URL}" target="_blank" style="color: #3a869b; font-weight: bold; text-decoration: underline; display: inline-block; margin-top: 10px;">🔗 اضغط هنا للانتقال لصفحة اللوائح الرسمية بموقع الجامعة</a>
+                                </div>
+                            </div>
+                        """, unsafe_allow_html=True)
+
+                    else:
+                        st.error(f"❌ خطأ من سيرفر OpenAI (كود {response.status_code})")
+                except Exception as e:
+                    st.error(f"❌ خطأ أثناء معالجة البيانات: {str(e)}")
+            else:
+                st.markdown(f"""
+                    <div style="background-color: #3a3b3c; padding: 25px; border-radius: 12px; border-top: 5px solid #A0AEC0; box-shadow: 0 4px 6px rgba(0,0,0,0.2); margin-top: 20px; text-align: right; direction: rtl;">
+                        <div style="line-height: 1.8; font-size: 16px; color: #E4E6EB;">
+                            أهلاً بك، المعلومة المطلوبة بخصوص <b>"{question}"</b> غير مدرجة بشكل مباشر في المواد واللوائح الأكاديمية المتوفرة لدي حالياً في جامعة الإمام. يرجى تجربة إعادة صياغة السؤال بكلمات أخرى (مثل: الحرمان، الغياب، التأجيل).
+                        </div>
+                    </div>
+                """, unsafe_allow_html=True)
